@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="tr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Konuşan karakter: başlangıç dosyası</title>
+<!--
+KONUŞAN KARAKTER BAŞLANGIÇ DOSYASI   (Nexus, MIT lisansı: kopyala, değiştir, videonda kullan)
+
+NASIL KULLANILIR
+1. Bu dosyayı Chrome ya da Edge ile aç. Karakter konuşmaya hazır.
+2. Dosyayı Claude'a ver ve şunu yaz:
+   "Bu dosyadaki kurallara uy. Robotun yerine konuşan bir [KARAKTER] yap. Sahnelerde şunları söylesin: [CÜMLELER]"
+3. Yeni dosyayı aç. "Mikrofonla konuş" ya da "Ses dosyası seç" ile kendi sesini ekle, sonra "Videoyu kaydet".
+Ses ve video bilgisayarından çıkmaz, sayfa internetsiz çalışır.
+
+CLAUDE İÇİN KURALLAR
+- Yalnızca 1, 2 ve 3 numaralı bölümleri değiştir. MOTOR bölümüne dokunma.
+- karakter() ve arkaplan() her çağrıda SVG metni döndürür. Resim yalnızca t'ye (saniye) ve d'ye bağlıdır:
+  aynı t ve d her zaman aynı resmi verir. Math.random, Date, setTimeout, CSS animasyonu ve SMIL kullanma.
+- Hareketi Math.sin(t*hız) ile ver. Rastgelelik gerekiyorsa rast(sayı) kullan.
+- d.agiz 0-1 arasıdır, sesten gelir. Ağız 0'da kapalı, 1'de tam açık olsun ve ağız her duyguda sese uysun.
+- d.goz 0-1 arasıdır (0 kapalı). d.bak = [x,y], -1 ile 1 arası. d.duygu: 'notr', 'mutlu', 'saskin', 'uzgun', 'supheli'.
+  Beş duygu birbirinden ilk bakışta ayrılsın.
+- Karakter (0,0) noktasına göre çizilir: ayakları y=0'da, tepesi y=-520 dolayında, eni en çok 440.
+- Dışarıdan resim, yazı tipi ya da kütüphane yükleme. Her şey bu tek dosyada kalsın.
+- Bitirince kendin kontrol et: beş duygu, ağız açık ve kapalı, ekran dışına taşan parça var mı?
+-->
+<style>
+:root{--z:#0b0f19;--k:#141a28;--c:#00e0ff;--y:#f2f6fa;--s:#b9c5ce}
+*{box-sizing:border-box}body{margin:0;background:var(--z);color:var(--y);font:16px/1.5 system-ui,"Segoe UI",Arial,sans-serif}
+main{max-width:1080px;margin:0 auto;padding:24px 20px 48px}
+#ekran{aspect-ratio:16/9;border-radius:18px;overflow:hidden;background:#000;box-shadow:0 24px 70px #0009,0 0 0 1px #ffffff1c}
+#ekran svg{display:block;width:100%;height:100%}
+.sira{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:16px}
+button,label.d{font:600 16px/1.1 system-ui,"Segoe UI",Arial,sans-serif;color:var(--y);background:#1f2940;border:1px solid #ffffff2a;border-radius:12px;padding:14px 18px;cursor:pointer}
+button:hover,label.d:hover{background:#2a3757}button:disabled{opacity:.45;cursor:default}
+button.ana{background:var(--c);border-color:var(--c);color:#07202a}button.ana:hover{background:#5cecff}
+:focus-visible,label.d:focus-within{outline:3px solid #ffd479;outline-offset:2px}
+input[type=range]{flex:1;min-width:180px;accent-color:var(--c);height:28px}input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
+#sure{font-variant-numeric:tabular-nums;color:var(--s);min-width:110px;text-align:right}
+#durum{margin:14px 0 0;color:var(--s);min-height:24px}
+</style>
+<main>
+  <div id="ekran" role="img" aria-label="Karakterin videosu"></div>
+  <div class="sira"><button id="oynat" class="ana">Oynat</button><input id="cizgi" type="range" min="0" max="1000" value="0" aria-label="Videoda konum"><span id="sure"></span></div>
+  <div class="sira"><button id="mik">Mikrofonla konuş</button><label class="d">Ses dosyası seç<input id="ses" type="file" accept="audio/*"></label><button id="sil" disabled>Sesi kaldır</button><button id="kaydet">Videoyu kaydet</button></div>
+  <p id="durum" role="status">Ses eklemezsen karakter ağzını yazıya göre oynatır.</p>
+</main>
+<script>
+// ============ 1. SAHNELER: ne söylüyor, ne hissediyor ============
+// sure: saniye. Ses eklersen cümle aralarındaki sessizlikler bulunur ve her sahne kendi cümlesinde başlar.
+const SAHNELER = [
+  { sure: 3.2, yazi: 'Merhaba! Ben kodla çizildim.',        duygu: 'mutlu',   bak: [0, 0],     kol: 'selam' },
+  { sure: 3.4, yazi: 'Ağzım, sesinin yüksekliğine uyuyor.', duygu: 'notr',    bak: [.3, 0],    kol: 'anlat' },
+  { sure: 3.0, yazi: 'Şaşırabilirim!',                       duygu: 'saskin',  bak: [0, -.3],   kol: 'yukari' },
+  { sure: 3.4, yazi: 'Şimdi beni kendi karakterine çevir.',  duygu: 'supheli', bak: [-.5, .1],  kol: 'anlat' },
+];
+
+// ============ 2. ARKA PLAN ============
+function arkaplan(t) {
+  let y = '';
+  for (let i = 0; i < 26; i++) {
+    const x = rast(i) * 1280, h = (rast(i + 50) * 760 - t * (6 + rast(i + 90) * 10)) % 760;
+    y += `<circle cx="${n(x)}" cy="${n((h + 760) % 760 - 20)}" r="${n(1.5 + rast(i + 7) * 3)}" fill="#8fdcff" opacity="${n(.12 + rast(i + 3) * .25)}"/>`;
+  }
+  return `<defs><radialGradient id="ark" cx=".5" cy=".35" r=".8"><stop stop-color="#23376e"/><stop offset="1" stop-color="#0b0f19"/></radialGradient></defs>
+    <rect width="1280" height="720" fill="url(#ark)"/>${y}<ellipse cx="640" cy="610" rx="230" ry="26" fill="#00e0ff" opacity=".13"/>`;
+}
+
+// ============ 3. KARAKTER: ayakları (0,0) noktasında ============
+function karakter(t, d) {
+  const sal = Math.sin(t * 2.1) * 5, bas = Math.sin(t * 1.3) * 1.5, renk = '#35E6FF';
+  // kol: omuzdan ele tek eğri. a: omuz açısı, b: dirsek açısı (derece, 0 aşağı bakar)
+  const kol = (yon, a, b) => {
+    const r = Math.PI / 180, x0 = yon * 72, y0 = -152, x1 = x0 + yon * Math.sin(a * r) * 62, y1 = y0 + Math.cos(a * r) * 62;
+    const x2 = x1 + yon * Math.sin((a + b) * r) * 58, y2 = y1 + Math.cos((a + b) * r) * 58;
+    return `<path d="M${n(x0)} ${y0}Q${n(x1)} ${n(y1)} ${n(x2)} ${n(y2)}" fill="none" stroke="#dbe4f4" stroke-width="30" stroke-linecap="round"/><circle cx="${n(x2)}" cy="${n(y2)}" r="25" fill="#eef3fb"/>`;
+  };
+  const s = Math.sin(t * 9) * 14, K = { selam: [[18, 8], [128 + s, 26]], anlat: [[34 + Math.sin(t * 2.6) * 8, 62], [44 + Math.sin(t * 3.1) * 10, 58]], yukari: [[122, 42], [122, 42]] }[d.kol] || [[16, 8], [16, 8]];
+  // yüz: d.goz ve d.agiz burada kullanılır
+  const ox = d.bak[0] * 16, oy = -326 + d.bak[1] * 12, ac = d.goz;
+  const hap = (x, y, w, h) => `<rect x="${n(x - w / 2)}" y="${n(y - h / 2)}" width="${n(w)}" height="${n(h)}" rx="${n(Math.min(w, h) / 2)}" fill="${renk}"/>`;
+  const cizgi = (yol, w) => `<path d="${yol}" fill="none" stroke="${renk}" stroke-width="${w}" stroke-linecap="round"/>`;
+  const goz = [-1, 1].map(y => {
+    const x = y * 48 + ox;
+    if (d.duygu === 'mutlu') return cizgi(`M${n(x - 20)} ${n(oy + 10)}Q${n(x)} ${n(oy - 22)} ${n(x + 20)} ${n(oy + 10)}`, 13);
+    if (d.duygu === 'saskin') return hap(x, oy - 2, 44, 8 + 44 * ac);
+    if (d.duygu === 'uzgun') return hap(x, oy + 4, 32, 7 + 29 * ac) + cizgi(`M${n(x - 19)} ${n(oy - 28 + y * -6)}L${n(x + 19)} ${n(oy - 28 + y * 6)}`, 8);
+    if (d.duygu === 'supheli') return y < 0 ? hap(x, oy + 6, 36, 7 + 13 * ac) + cizgi(`M${n(x - 22)} ${n(oy - 14)}L${n(x + 22)} ${n(oy - 8)}`, 8) : hap(x, oy, 34, 7 + 39 * ac) + cizgi(`M${n(x - 20)} ${n(oy - 36)}Q${n(x)} ${n(oy - 46)} ${n(x + 22)} ${n(oy - 34)}`, 8);
+    return hap(x, oy, 34, 7 + 39 * ac);
+  }).join('');
+  const ax = ox * .8, ay = -276 + d.bak[1] * 5;
+  const agiz = d.agiz > .06 ? hap(ax, ay, 34 + d.agiz * 14, 7 + d.agiz * 25)
+    : d.duygu === 'saskin' ? hap(ax, ay + 2, 20, 22)
+    : d.duygu === 'uzgun' ? cizgi(`M${n(ax - 18)} ${n(ay + 8)}Q${n(ax)} ${n(ay - 8)} ${n(ax + 18)} ${n(ay + 8)}`, 8)
+    : d.duygu === 'supheli' ? cizgi(`M${n(ax - 16)} ${n(ay + 3)}L${n(ax + 18)} ${n(ay - 3)}`, 8)
+    : cizgi(`M${n(ax - 20)} ${n(ay - 4)}Q${n(ax)} ${n(ay + (d.duygu === 'mutlu' ? 20 : 11))} ${n(ax + 20)} ${n(ay - 4)}`, 8);
+  return `<defs><linearGradient id="govde" x1="0" y1="0" x2=".5" y2="1"><stop stop-color="#fff"/><stop offset=".55" stop-color="#dfe7f5"/><stop offset="1" stop-color="#a9b6d6"/></linearGradient>
+      <linearGradient id="kulak" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#00E0FF"/><stop offset="1" stop-color="#7a5be8"/></linearGradient></defs>
+    <rect x="-24" y="${n(-216 + sal * .7)}" width="48" height="34" rx="12" fill="#8c9abd"/>
+    <g transform="translate(0 ${n(sal * .6)})">${kol(-1, ...K[0])}
+      <path d="M-78 -158Q-84 -188 -50 -192H50Q84 -188 78 -158L62 -50Q54 -2 0 0Q-54 -2 -62 -50Z" fill="url(#govde)"/>
+      <circle cx="0" cy="-112" r="20" fill="#0f1830"/><circle cx="0" cy="-112" r="11" fill="${renk}" opacity="${n(.55 + .45 * d.agiz)}"/>${kol(1, ...K[1])}</g>
+    <g transform="translate(0 ${n(sal - d.agiz * 3)}) rotate(${n(bas)} 0 -208)">
+      <path d="M0 -426V-458" stroke="#c3cee6" stroke-width="9" stroke-linecap="round"/><circle cx="0" cy="-472" r="17" fill="url(#kulak)"/>
+      <rect x="-164" y="-346" width="40" height="76" rx="18" fill="url(#kulak)"/><rect x="124" y="-346" width="40" height="76" rx="18" fill="url(#kulak)"/>
+      <rect x="-146" y="-428" width="292" height="220" rx="84" fill="url(#govde)"/><rect x="-118" y="-396" width="236" height="156" rx="58" fill="#0d1528"/>
+      ${goz}${agiz}</g>`;
+}
+
+// ============ MOTOR: buradan aşağısını değiştirme ============
+function n(x) { return Math.round(x * 100) / 100; }
+function rast(i) { const x = Math.sin(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); }
+const $ = id => document.getElementById(id), KARE = 30, EN = 1920, BOY = 1080;
+let ses = null, zarf = null;                       // ses: AudioBuffer, zarf: saniyede 30 ağız açıklığı
+const HAM = SAHNELER.reduce((a, s) => a + s.sure, 0), toplam = () => ses ? ses.duration : HAM;
+let sinir = null;                                  // sahnelerin başladığı saniyeler
+function sinirla() {                               // ses varsa cümle aralarındaki sessizlikleri bulur, yoksa sure değerlerini kullanır
+  const T = toplam(), W = SAHNELER.map(s => ses ? Math.max(4, (s.yazi || '').length) : s.sure), top = W.reduce((a, b) => a + b, 0);
+  const plan = [0]; W.forEach((w, i) => plan.push(plan[i] + w / top * T)); sinir = plan.slice(0, -1); if (!zarf) return;
+  const bos = []; let a = -1; for (let i = 0; i <= zarf.length; i++) { if (i < zarf.length && zarf[i] === 0) { if (a < 0) a = i; } else if (a >= 0) { if (i - a >= 6 && a > 3 && i < zarf.length) bos.push([(a + i) / 2 / KARE, (i - a) / KARE]); a = -1; } }
+  const m = sinir.length - 1; if (m < 1 || bos.length < m) return;
+  let D = bos.map(b => [b[1] - Math.abs(b[0] - plan[1]) / T * 2, [b[0]]]);   // uzun ve beklenen yere yakın sessizlikleri seç
+  for (let k = 2; k <= m; k++) D = bos.map((b, j) => { let e = [-1e9, []]; for (let q = 0; q < j; q++) if (D[q][0] > e[0]) e = D[q]; return [e[0] + b[1] - Math.abs(b[0] - plan[k]) / T * 2, [...e[1], b[0]]]; });
+  const e = D.reduce((x, y) => y[0] > x[0] ? y : x); if (e[0] > -1e8) sinir = [0, ...e[1]];
+}
+const kacis = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+function durumAl(t) {
+  if (!sinir) sinirla(); let i = 0; while (i < sinir.length - 1 && t >= sinir[i + 1]) i++;
+  const s = SAHNELER[i], g = t - sinir[i], sure = (sinir[i + 1] ?? toplam()) - sinir[i]; let agiz = 0;
+  if (zarf) agiz = zarf[Math.min(zarf.length - 1, Math.floor(t * KARE + 1e-6))] || 0;
+  else { const y = s.yazi, p = (g - .15) / (sure * .8) * y.length, h = y[Math.floor(p)]; if (p >= 0 && p < y.length) agiz = (/[aeıioöuüâîûAEIİOÖUÜ]/.test(h) ? 1 : /\s|[.,!?]/.test(h) ? 0 : .35) * (.55 + .45 * Math.sin((p % 1) * Math.PI)); }
+  const k = (t * .31 + .13) % 1, goz = k < .035 ? Math.abs(k / .0175 - 1) : 1;
+  return { agiz, goz, bak: s.bak || [0, 0], duygu: s.duygu || 'notr', kol: s.kol, yazi: s.yazi, giris: Math.min(1, g / .3) };
+}
+function kare(t) {                                 // videonun t anındaki karesi, SVG metni olarak
+  const d = durumAl(t), yaz = d.yazi || '', boy = Math.min(46, 2100 / Math.max(1, yaz.length));
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="${EN}" height="${BOY}">${arkaplan(t)}<g transform="translate(640 600)">${karakter(t, d)}</g>` +
+    (yaz ? `<text x="640" y="686" text-anchor="middle" font-family="system-ui,Segoe UI,Arial,sans-serif" font-weight="700" font-size="${n(boy)}" fill="#fff" stroke="#060914" stroke-width="8" paint-order="stroke" stroke-linejoin="round" opacity="${n(d.giris)}">${kacis(yaz)}</text>` : '') + '</svg>';
+}
+let ctx, calan = null, bas = 0, konum = 0, oynuyor = false, kayitta = false;
+const simdi = () => oynuyor ? Math.min(toplam(), ctx.currentTime - bas) : konum;
+const yazSure = t => { const f = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0'); $('sure').textContent = f(t) + ' / ' + f(toplam()); };
+function goster(t) { $('ekran').innerHTML = kare(t); yazSure(t); if (document.activeElement !== $('cizgi') || oynuyor) $('cizgi').value = t / toplam() * 1000; }
+async function baslat(t, hedef) {
+  ctx ??= new AudioContext(); await ctx.resume(); dur();
+  if (ses) { calan = ctx.createBufferSource(); calan.buffer = ses; calan.connect(ctx.destination); if (hedef) calan.connect(hedef); calan.start(0, t); }
+  bas = ctx.currentTime - t; oynuyor = true; $('oynat').textContent = 'Durdur'; if (!kayitta) requestAnimationFrame(dongu);
+}
+function dur() { konum = simdi(); oynuyor = false; if (calan) { try { calan.stop(); } catch { } calan = null; } $('oynat').textContent = 'Oynat'; }
+function dongu() { if (!oynuyor) return; const t = simdi(); goster(t); if (t >= toplam()) { dur(); konum = 0; } else requestAnimationFrame(dongu); }
+async function sesYukle(veri, ad) {
+  ctx ??= new AudioContext(); dur();
+  try { ses = await ctx.decodeAudioData(veri); } catch { $('durum').textContent = 'Bu ses dosyası okunamadı. MP3, WAV ya da M4A dene.'; return; }
+  const x = ses.getChannelData(0), p = ses.sampleRate / KARE, N = Math.ceil(x.length / p), g = [];
+  for (let i = 0; i < N; i++) { let q = 0, a = Math.floor(i * p), b = Math.min(x.length, Math.floor((i + 1) * p)); for (let j = a; j < b; j++) q += x[j] * x[j]; g.push(Math.sqrt(q / Math.max(1, b - a))); }
+  const y = g.map((v, i) => .25 * (g[i - 1] ?? v) + .5 * v + .25 * (g[i + 1] ?? v)), tepe = [...y].sort((a, b) => a - b)[Math.floor(N * .95)] + 1e-6;
+  zarf = y.map(v => { const u = Math.min(1, v / tepe); return u < .12 ? 0 : u; }); sinir = null;
+  konum = 0; $('sil').disabled = false; $('durum').textContent = ad + ' eklendi, ağız artık bu sese uyuyor.'; goster(0);
+}
+$('oynat').onclick = () => oynuyor ? dur() : baslat(konum >= toplam() - .05 ? 0 : konum);
+$('cizgi').oninput = e => { dur(); konum = e.target.value / 1000 * toplam(); goster(konum); };
+$('ses').onchange = async e => { const f = e.target.files[0]; if (f) await sesYukle(await f.arrayBuffer(), f.name); e.target.value = ''; };
+$('sil').onclick = () => { dur(); ses = zarf = sinir = null; konum = 0; $('sil').disabled = true; $('durum').textContent = 'Ses kaldırıldı.'; goster(0); };
+let mik = null;
+$('mik').onclick = async () => {
+  if (mik) return mik.stop();
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({ audio: true }), p = []; dur(); mik = new MediaRecorder(s);
+    mik.ondataavailable = e => p.push(e.data);
+    mik.onstop = async () => { s.getTracks().forEach(x => x.stop()); const b = new Blob(p, { type: mik.mimeType }); mik = null; $('mik').textContent = 'Mikrofonla konuş'; await sesYukle(await b.arrayBuffer(), 'Kaydın'); };
+    mik.start(); $('mik').textContent = 'Kaydı bitir'; $('durum').textContent = 'Kaydediyorum, konuş. Bitince "Kaydı bitir" düğmesine bas.';
+  } catch { mik = null; $('durum').textContent = 'Mikrofona izin verilmedi. Telefonunla kaydedip "Ses dosyası seç" ile ekleyebilirsin.'; }
+};
+const resim = t => new Promise((tamam, hata) => { const i = new Image(); i.onload = () => tamam(i); i.onerror = hata; i.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(kare(t)); });
+
+// --- Kare kare kayıt: her kare kendi saniyesi için çizilir, bilgisayar yavaşsa bile ağız sesten kopmaz ---
+const HZ = 48000, kat = (...p) => { p = p.flat(9).map(x => typeof x === 'number' ? [x] : x); const o = new Uint8Array(p.reduce((a, x) => a + x.length, 0)); let i = 0; for (const x of p) { o.set(x, i); i += x.length; } return o; };
+const b2 = x => new Uint8Array([x >> 8, x]), b4 = x => new Uint8Array([x >>> 24, x >>> 16, x >>> 8, x]), sf = k => new Uint8Array(k), yz = s => new TextEncoder().encode(s);
+const kutu = (ad, ...p) => { const g = kat(...p.map(x => typeof x === 'number' ? new Uint8Array([x]) : x)); return kat(b4(g.length + 8), yz(ad), g); }, tam = (ad, v, b, ...p) => kutu(ad, b4(v << 24 | b), ...p);
+const bayt = d => d ? new Uint8Array(ArrayBuffer.isView(d) ? d.buffer.slice(d.byteOffset, d.byteOffset + d.byteLength) : d) : null;
+function mp4(V, A) {                               // V, A: { olcek, parca: [{ veri, anahtar, sure }], giris }
+  const M = kat(b4(65536), sf(12), b4(65536), sf(12), b4(0x40000000)), iz = A ? [V, A] : [V], sira = [];
+  for (const z of iz) { let x = 0; z.grup = []; z.parca.forEach((c, i) => { const g = Math.floor(x / z.olcek / .5); (z.grup[g] ??= []).push(i); x += c.sure; }); z.boy = x; z.grup = z.grup.filter(Boolean); }
+  for (let g = 0; iz.some(z => g < z.grup.length); g++) for (const z of iz) if (z.grup[g]) sira.push([z, g]);
+  const ms = z => Math.round(z.boy / z.olcek * 1000), ftyp = kutu('ftyp', yz('isom'), b4(512), yz('isomiso2avc1mp41'));
+  const moov = bas => {
+    let p = bas; iz.forEach(z => z.yer = []); for (const [z, g] of sira) { z.yer[g] = p; for (const i of z.grup[g]) p += z.parca[i].veri.length; }
+    return kutu('moov', tam('mvhd', 0, 0, sf(8), b4(1000), b4(Math.max(...iz.map(ms))), b4(65536), b2(256), sf(10), M, sf(24), b4(3)), ...iz.map((z, k) => {
+      const v = z === V, stts = []; for (const c of z.parca) { const s = stts.at(-1); s && s[1] === c.sure ? s[0]++ : stts.push([1, c.sure]); } const an = z.parca.flatMap((c, i) => c.anahtar ? [i + 1] : []);
+      return kutu('trak', tam('tkhd', 0, 3, sf(8), b4(k + 1), sf(4), b4(ms(z)), sf(12), b2(v ? 0 : 256), sf(2), M, b4(v ? EN * 65536 : 0), b4(v ? BOY * 65536 : 0)),
+        kutu('mdia', tam('mdhd', 0, 0, sf(8), b4(z.olcek), b4(z.boy), b2(0x55C4), sf(2)), tam('hdlr', 0, 0, sf(4), yz(v ? 'vide' : 'soun'), sf(12), yz(v ? 'Video\0' : 'Ses\0')),
+          kutu('minf', v ? tam('vmhd', 0, 1, sf(8)) : tam('smhd', 0, 0, sf(4)), kutu('dinf', tam('dref', 0, 0, b4(1), tam('url ', 0, 1))),
+            kutu('stbl', tam('stsd', 0, 0, b4(1), z.giris), tam('stts', 0, 0, b4(stts.length), ...stts.flat().map(b4)), v ? tam('stss', 0, 0, b4(an.length), ...an.map(b4)) : sf(0),
+              tam('stsc', 0, 0, b4(z.grup.length), ...z.grup.flatMap((g, i) => [b4(i + 1), b4(g.length), b4(1)])), tam('stsz', 0, 0, sf(4), b4(z.parca.length), ...z.parca.map(c => b4(c.veri.length))), tam('stco', 0, 0, b4(z.yer.length), ...z.yer.map(b4))))));
+    }));
+  };
+  const boy = moov(0).length, bas = moov(ftyp.length + boy + 8), veri = sira.flatMap(([z, g]) => z.grup[g].map(i => z.parca[i].veri));
+  return new Blob([ftyp, bas, b4(veri.reduce((a, x) => a + x.length, 8)), yz('mdat'), ...veri], { type: 'video/mp4' });
+}
+const uygun = async (E, L) => { for (const c of L) try { if ((await E.isConfigSupported(c)).supported) return c; } catch { } return null; };
+const topla = (z, sure) => (c, m) => { const d = new Uint8Array(c.byteLength); c.copyTo(d); z.parca.push({ veri: d, anahtar: c.type === 'key', sure }); if (m?.decoderConfig?.description) z.acik ??= bayt(m.decoderConfig.description); };
+async function kareKare(ilerle) {
+  if (typeof VideoEncoder === 'undefined' || typeof AudioEncoder === 'undefined') return null;
+  const vc = await uygun(VideoEncoder, ['avc1.640028', 'avc1.4d0028', 'avc1.42e028'].map(codec => ({ codec, width: EN, height: BOY, bitrate: 1e7, framerate: KARE, avc: { format: 'avc' } })));
+  const ac = ses && await uygun(AudioEncoder, ['mp4a.40.2', 'opus'].map(codec => ({ codec, sampleRate: HZ, numberOfChannels: 1, bitrate: 160000 }))); if (!vc || (ses && !ac)) return null;
+  let hata = null, A = null; const error = e => hata = e, V = { olcek: 30000, parca: [] };
+  if (ses) {
+    const o = new OfflineAudioContext(1, Math.ceil(ses.duration * HZ), HZ), k = o.createBufferSource(); k.buffer = ses; k.connect(o.destination); k.start(); const x = (await o.startRendering()).getChannelData(0), opus = ac.codec === 'opus';
+    A = { olcek: HZ, parca: [] }; const e = new AudioEncoder({ output: topla(A, opus ? 960 : 1024), error }); e.configure(ac);
+    for (let i = 0; i < x.length; i += 4800) { const data = x.slice(i, i + 4800), d = new AudioData({ format: 'f32-planar', sampleRate: HZ, numberOfFrames: data.length, numberOfChannels: 1, timestamp: Math.round(i / HZ * 1e6), data }); e.encode(d); d.close(); }
+    await e.flush(); e.close(); const h = [sf(6), b2(1), sf(8), b2(1), b2(16), sf(4), b4(HZ * 65536)], ds = (t, ...p) => { const b = kat(...p); return kat([t, 128, 128, 128, b.length], b); }, q = A.acik;
+    A.giris = opus ? kutu('Opus', ...h, kutu('dOps', [0, 1], b2(q?.length >= 12 ? q[10] | q[11] << 8 : 312), b4(HZ), sf(3))) : kutu('mp4a', ...h, tam('esds', 0, 0, ds(3, b2(1), [0], ds(4, [0x40, 0x15, 0, 0, 0], b4(160000), b4(160000), ds(5, q || [0x11, 0x88])), ds(6, [2]))));
+  }
+  const c = document.createElement('canvas'), g = c.getContext('2d', { alpha: false }), N = Math.ceil(toplam() * KARE), e = new VideoEncoder({ output: topla(V, 1000), error }); c.width = EN; c.height = BOY; e.configure(vc);
+  for (let i = 0; i < N && !hata; i++) {
+    g.drawImage(await resim(i / KARE), 0, 0); const f = new VideoFrame(c, { timestamp: Math.round(i / KARE * 1e6), duration: Math.round(1e6 / KARE) }); e.encode(f, { keyFrame: i % 60 === 0 }); f.close();
+    while (e.encodeQueueSize > 4 && !hata) await new Promise(r => setTimeout(r, 2)); if (i % 6 === 0) { ilerle(i / N, i / KARE); await new Promise(r => setTimeout(r)); }
+  }
+  if (!hata) await e.flush(); if (e.state !== 'closed') e.close(); if (hata) throw hata;
+  V.giris = kutu('avc1', sf(6), b2(1), sf(16), b2(EN), b2(BOY), b4(0x480000), b4(0x480000), sf(4), b2(1), sf(32), b2(24), b2(65535), kutu('avcC', V.acik)); return { b: mp4(V, A), uz: 'mp4' };
+}
+async function canliKayit(ilerle) {                // eski tarayıcılar için yedek yol: oynatırken kaydeder, ağız biraz geriden gelebilir
+  const c = document.createElement('canvas'), g = c.getContext('2d'); c.width = EN; c.height = BOY; g.drawImage(await resim(0), 0, 0);
+  ctx ??= new AudioContext(); const h = ctx.createMediaStreamDestination(), akis = c.captureStream(KARE); if (ses) akis.addTrack(h.stream.getAudioTracks()[0]);
+  const tur = ['video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm'].find(x => MediaRecorder.isTypeSupported(x)), r = new MediaRecorder(akis, { mimeType: tur, videoBitsPerSecond: 12e6 }), p = [];
+  r.ondataavailable = e => e.data.size && p.push(e.data); r.start(500); await baslat(0, h); let gec = .05;
+  while (simdi() < toplam()) { const a = simdi(); g.drawImage(await resim(Math.min(toplam(), a + gec)), 0, 0); gec = .8 * gec + .2 * (simdi() - a + .02); ilerle(a / toplam(), a); await new Promise(requestAnimationFrame); }
+  await new Promise(x => { r.onstop = x; r.stop(); }); return { b: new Blob(p, { type: tur }), uz: tur.includes('mp4') ? 'mp4' : 'webm' };
+}
+$('kaydet').onclick = async () => {
+  const D = ['oynat', 'cizgi', 'mik', 'ses', 'sil', 'kaydet']; dur(); D.forEach(x => $(x).disabled = true); kayitta = true;
+  const ilerle = (u, t) => { $('durum').textContent = `Kaydediyorum: %${Math.round(u * 100)}. Bu sekme açık kalsın.`; goster(t); };
+  try {
+    const { b, uz } = await kareKare(ilerle) || await canliKayit(ilerle), a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'karakterim.' + uz; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 6e4);
+    $('durum').textContent = `${a.download} indirildi (${(b.size / 1e6).toLocaleString('tr-TR', { maximumFractionDigits: 1 })} MB).`;
+  } catch (e) { $('durum').textContent = 'Kayıt olmadı: ' + e.message; }
+  kayitta = false; dur(); konum = 0; D.forEach(x => $(x).disabled = false); $('sil').disabled = !ses; goster(0);
+};
+goster(0);
+</script>
+</html>
